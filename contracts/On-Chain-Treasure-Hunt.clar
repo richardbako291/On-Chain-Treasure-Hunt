@@ -180,3 +180,90 @@
 (define-private (create-hunt-list (index uint))
   index
 )
+
+
+(define-map player-leaderboard
+  principal
+  {
+    total-hunts-solved: uint,
+    total-hunts-attempted: uint,
+    fastest-solve-time: uint,
+    total-prize-earned: uint,
+    average-solve-time: uint,
+    last-activity-block: uint
+  }
+)
+
+(define-map leaderboard-rankings
+  uint
+  {
+    rank: uint,
+    player: principal,
+    score: uint
+  }
+)
+
+(define-data-var leaderboard-size uint u0)
+
+(define-public (update-player-leaderboard (hunt-id uint) (solve-time uint) (prize-amount uint))
+  (let
+    (
+      (current-stats (default-to {
+        total-hunts-solved: u0,
+        total-hunts-attempted: u0,
+        fastest-solve-time: u999999,
+        total-prize-earned: u0,
+        average-solve-time: u0,
+        last-activity-block: u0
+      } (map-get? player-leaderboard tx-sender)))
+      (new-solved (+ (get total-hunts-solved current-stats) u1))
+      (new-attempted (+ (get total-hunts-attempted current-stats) u1))
+      (new-fastest (if (< solve-time (get fastest-solve-time current-stats))
+                       solve-time
+                       (get fastest-solve-time current-stats)))
+      (new-total-earned (+ (get total-prize-earned current-stats) prize-amount))
+      (new-avg-time (/ (+ (* (get average-solve-time current-stats) (get total-hunts-solved current-stats)) solve-time) new-solved))
+    )
+    (let
+      (
+        (updated-stats (map-set player-leaderboard tx-sender {
+          total-hunts-solved: new-solved,
+          total-hunts-attempted: new-attempted,
+          fastest-solve-time: new-fastest,
+          total-prize-earned: new-total-earned,
+          average-solve-time: new-avg-time,
+          last-activity-block: stacks-block-height
+        }))
+        (ranking-updated (map-set leaderboard-rankings (var-get leaderboard-size) {
+          rank: (+ (var-get leaderboard-size) u1),
+          player: tx-sender,
+          score: (calculate-player-score tx-sender)
+        }))
+        (size-updated (var-set leaderboard-size (+ (var-get leaderboard-size) u1)))
+      )
+      (ok true)
+    )
+  )
+)
+
+
+(define-private (calculate-player-score (player principal))
+  (match (map-get? player-leaderboard player)
+    stats (+ (* (get total-hunts-solved stats) u100)
+             (/ u1000000 (get fastest-solve-time stats))
+             (/ (get total-prize-earned stats) u1000))
+    u0
+  )
+)
+
+(define-read-only (get-player-profile (player principal))
+  (map-get? player-leaderboard player)
+)
+
+(define-read-only (get-top-players (limit uint))
+  (map get-player-from-ranking (list u0 u1 u2 u3 u4 u5 u6 u7 u8 u9))
+)
+
+(define-private (get-player-from-ranking (rank uint))
+  (map-get? leaderboard-rankings rank)
+)
