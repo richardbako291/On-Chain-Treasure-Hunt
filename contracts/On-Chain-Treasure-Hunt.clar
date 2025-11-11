@@ -7,6 +7,9 @@
 (define-constant err-already-solved (err u105))
 (define-constant err-wrong-answer (err u106))
 
+(define-constant err-invalid-sponsor-amount (err u110))
+(define-constant err-max-sponsors-reached (err u111))
+
 (define-data-var hunt-counter uint u0)
 
 (define-map treasure-hunts
@@ -371,4 +374,76 @@
     (if (is-eq hint-num u2)
       (get hint-2 hints)
       (get hint-3 hints)))
+)
+
+(define-map hunt-sponsors
+  { hunt-id: uint, sponsor: principal }
+  { amount-contributed: uint, contribution-count: uint, first-contribution-block: uint }
+)
+
+(define-map hunt-community-pool
+  uint
+  { 
+    total-community-contribution: uint,
+    sponsor-count: uint,
+    sponsors: (list 100 principal),
+    largest-contribution: uint,
+    largest-contributor: (optional principal)
+  }
+)
+
+(define-public (sponsor-hunt (hunt-id uint) (amount uint))
+  (let
+    (
+      (hunt (unwrap! (map-get? treasure-hunts hunt-id) err-not-found))
+      (community-pool (default-to { 
+        total-community-contribution: u0, 
+        sponsor-count: u0, 
+        sponsors: (list), 
+        largest-contribution: u0,
+        largest-contributor: none 
+      } (map-get? hunt-community-pool hunt-id)))
+      (sponsor-record (default-to { 
+        amount-contributed: u0, 
+        contribution-count: u0, 
+        first-contribution-block: stacks-block-height 
+      } (map-get? hunt-sponsors { hunt-id: hunt-id, sponsor: tx-sender })))
+      (is-new-sponsor (is-eq (get contribution-count sponsor-record) u0))
+      (new-total-contribution (+ (get total-community-contribution community-pool) amount))
+      (new-sponsor-count (if is-new-sponsor (+ (get sponsor-count community-pool) u1) (get sponsor-count community-pool)))
+      (updated-sponsors (if is-new-sponsor 
+                           (unwrap! (as-max-len? (append (get sponsors community-pool) tx-sender) u100) err-max-sponsors-reached)
+                           (get sponsors community-pool)))
+      (is-largest (> amount (get largest-contribution community-pool)))
+    )
+    (asserts! (get is-active hunt) err-hunt-not-active)
+    (asserts! (not (get solved hunt)) err-already-solved)
+    (asserts! (> amount u0) err-invalid-sponsor-amount)
+    (asserts! (<= stacks-block-height (get end-block hunt)) err-hunt-not-active)
+    (try! (stx-transfer? amount tx-sender (as-contract tx-sender)))
+    (map-set hunt-sponsors { hunt-id: hunt-id, sponsor: tx-sender } {
+      amount-contributed: (+ (get amount-contributed sponsor-record) amount),
+      contribution-count: (+ (get contribution-count sponsor-record) u1),
+      first-contribution-block: (get first-contribution-block sponsor-record)
+    })
+    (map-set hunt-community-pool hunt-id {
+      total-community-contribution: new-total-contribution,
+      sponsor-count: new-sponsor-count,
+      sponsors: updated-sponsors,
+      largest-contribution: (if is-largest amount (get largest-contribution community-pool)),
+      largest-contributor: (if is-largest (some tx-sender) (get largest-contributor community-pool))
+    })
+    (map-set treasure-hunts hunt-id (merge hunt {
+      prize-amount: (+ (get prize-amount hunt) amount)
+    }))
+    (ok true)
+  )
+)
+
+(define-read-only (get-community-pool (hunt-id uint))
+  (map-get? hunt-community-pool hunt-id)
+)
+
+(define-read-only (get-sponsor-contribution (hunt-id uint) (sponsor principal))
+  (map-get? hunt-sponsors { hunt-id: hunt-id, sponsor: sponsor })
 )
